@@ -224,10 +224,10 @@ function startView() {
   $('viewRange').textContent = `${clock(S.in)} → ${clock(S.out)} (${clock(S.out - S.in)})`;
   $('openYouTube').href = `https://youtu.be/${S.id}?t=${S.in}`;
   $('editLink').href = `?v=${S.id}&from=${clock(S.in)}&to=${clock(S.out)}&edit`;
-  makePlayer('viewPlayer', { start: S.in, end: S.out }, () => {
+  makePlayer('viewPlayer', { start: S.in }, () => {
     if (S.title) { $('viewTitle').textContent = S.title; document.title = `${S.title} · ${clock(S.in)}–${clock(S.out)}`; }
   });
-  $('replay').onclick = () => player.loadVideoById({ videoId: S.id, startSeconds: S.in, endSeconds: S.out });
+  $('replay').onclick = () => { player.seekTo(S.in, true); player.playVideo(); };
 }
 
 // Edit mode
@@ -320,6 +320,12 @@ function update() {
 
 // Live position, the clip bar, and stopping previews at the right moment
 function tick() {
+  // View mode: YouTube's own start/end parameters don't hold (replays run the whole video), so keep playback inside the clip here
+  if (!$('viewMode').hidden && player?.getPlayerState && player.getPlayerState() === YT.PlayerState.PLAYING) {
+    const t = now();
+    if (t >= S.out) { player.pauseVideo(); player.seekTo(S.in, true); }
+    else if (t < S.in - 1) player.seekTo(S.in, true);
+  }
   if (player && S.duration && !$('editMode').hidden) {
     const t = now();
     if (S.stopAt !== null && t >= S.stopAt) { player.pauseVideo(); S.stopAt = null; }
