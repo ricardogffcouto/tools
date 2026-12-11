@@ -130,11 +130,15 @@ details label { display: block; font-size: .9rem; color: var(--muted); margin: 1
         <button id="share" class="secondary" hidden disabled>Share…</button>
         <a class="button secondary" id="open" target="_blank" rel="noopener" hidden>Open</a>
       </div>
+      <h2 style="margin-top:20px">Embed it on your website</h2>
+      <p class="hint" style="margin-top:0">Paste this into your page's HTML. It plays only the clip, even on replay or if someone scrubs outside it. Paste several to show several clips on one page.</p>
+      <textarea id="snippet" readonly style="min-height:120px;margin-top:8px"></textarea>
+      <div class="row" style="margin-top:8px"><button id="copySnippet" disabled>Copy embed code</button></div>
       <details>
         <summary>Other formats</summary>
         <label for="ytLink">YouTube link (starts at the clip but keeps playing)</label>
         <textarea id="ytLink" readonly></textarea>
-        <label for="embed">Embed code (plays only the clip)</label>
+        <label for="embed">Plain YouTube iframe (stops at the end on the first play only)</label>
         <textarea id="embed" readonly></textarea>
       </details>
     </section>
@@ -290,6 +294,37 @@ $('preview').onclick = () => {
   play(S.in, S.out);
 };
 
+// Self-contained embed for any website: YouTube's IFrame API plus a check that keeps playback inside the clip
+function snippet() {
+  return `<div class="yt-clip" data-video="${S.id}" data-start="${S.in}" data-end="${S.out}"></div>
+<style>.yt-clip{position:relative;width:100%;max-width:800px;aspect-ratio:16/9;background:#000}.yt-clip iframe{position:absolute;inset:0;width:100%;height:100%;border:0}</style>
+<script>
+(function () {
+  function setup() {
+    document.querySelectorAll('.yt-clip:not([data-ready])').forEach(function (el) {
+      el.setAttribute('data-ready', '');
+      var start = +el.dataset.start, end = +el.dataset.end;
+      var player = new YT.Player(el.appendChild(document.createElement('div')), {
+        videoId: el.dataset.video, playerVars: { start: start, playsinline: 1, rel: 0 }
+      });
+      setInterval(function () {
+        if (!player.getPlayerState || player.getPlayerState() !== YT.PlayerState.PLAYING) return;
+        var t = player.getCurrentTime();
+        if (t >= end) { player.pauseVideo(); player.seekTo(start, true); }
+        else if (t < start - 1) player.seekTo(start, true);
+      }, 250);
+    });
+  }
+  if (window.YT && YT.Player) return setup();
+  var previous = window.onYouTubeIframeAPIReady;
+  window.onYouTubeIframeAPIReady = function () { if (previous) previous(); setup(); };
+  if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
+    var s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api'; document.head.appendChild(s);
+  }
+})();
+<\/script>`;
+}
+
 function valid() { return S.in !== null && S.out !== null && S.out > S.in; }
 function shareUrl() { return `${location.origin}${location.pathname}?v=${S.id}&from=${clock(S.in)}&to=${clock(S.out)}`; }
 
@@ -303,18 +338,20 @@ function update() {
   else if (S.in === null) status = 'Start not marked yet.';
   else status = 'Now go to where the clip should end and tap “End here”.';
   $('status').innerHTML = status;
-  for (const id of ['preview', 'copy', 'share']) $(id).disabled = !ok;
+  for (const id of ['preview', 'copy', 'share', 'copySnippet']) $(id).disabled = !ok;
   $('share').hidden = !navigator.share;
   $('open').hidden = !ok;
   if (ok) {
     const url = shareUrl();
     $('shareUrl').textContent = url;
     $('open').href = url;
+    $('snippet').value = snippet();
     $('ytLink').value = `https://youtu.be/${S.id}?t=${S.in}`;
     $('embed').value = `<iframe width="560" height="315" src="https://www.youtube.com/embed/${S.id}?start=${S.in}&end=${S.out}" title="${(S.title || 'YouTube video').replace(/"/g, '&quot;')}" frameborder="0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
     history.replaceState(null, '', url + '&edit');
   } else {
     $('shareUrl').textContent = 'Mark a start and an end to get a link.';
+    $('snippet').value = '';
   }
 }
 
@@ -347,6 +384,11 @@ $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(shareUrl()); $('copy').textContent = 'Copied!'; }
   catch { $('copy').textContent = 'Copy failed: select the link above'; }
   setTimeout(() => $('copy').textContent = 'Copy link', 1800);
+};
+$('copySnippet').onclick = async () => {
+  try { await navigator.clipboard.writeText(snippet()); $('copySnippet').textContent = 'Copied!'; }
+  catch { $('snippet').select(); $('copySnippet').textContent = 'Selected: press Ctrl+C'; }
+  setTimeout(() => $('copySnippet').textContent = 'Copy embed code', 1800);
 };
 $('share').onclick = () => navigator.share({ title: S.title ? `${S.title} (${clock(S.in)}–${clock(S.out)})` : 'YouTube clip', url: shareUrl() }).catch(() => {});
 </script>
