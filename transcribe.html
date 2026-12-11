@@ -1,0 +1,443 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transcribe</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #f7f7f4; --panel: #fff; --text: #1d2125; --muted: #5f6b73;
+  --line: #d9ddd8; --accent: #175b66; --accent-text: #fff; --error: #b42318;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181a; --panel: #1e2326; --text: #e6e9ea; --muted: #9aa5ab;
+    --line: #343b3f; --accent: #5fb3bf; --accent-text: #0f1a1c; --error: #f97066;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { margin: 0 0 4px; font-size: 1.6rem; }
+p.lead { margin: 0 0 20px; color: var(--muted); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+label { display: block; font-size: .9rem; color: var(--muted); margin-bottom: 4px; }
+select, input[type=password], textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+textarea { min-height: 320px; font: 14px/1.5 ui-monospace, monospace; }
+button { font: inherit; border: 0; border-radius: 6px; padding: 9px 14px; cursor: pointer; background: var(--accent); color: var(--accent-text); }
+button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+button:disabled { opacity: .5; cursor: default; }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+.row > div { flex: 1 1 180px; }
+#drop { border: 2px dashed var(--line); border-radius: 8px; padding: 20px; text-align: center; color: var(--muted); cursor: pointer; }
+#drop.over { border-color: var(--accent); color: var(--text); }
+audio { width: 100%; margin-top: 12px; }
+progress { width: 100%; height: 10px; margin-top: 12px; }
+#status { margin-top: 8px; font-size: .9rem; color: var(--muted); min-height: 1.5em; }
+#status.error { color: var(--error); }
+.hint { font-size: .85rem; color: var(--muted); margin: 6px 0 0; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<h1>Transcribe</h1>
+<p class="lead">Audio or video in, timestamped transcript out. Runs Whisper in your browser, or uses the OpenAI API with your own key.</p>
+
+<section>
+  <div id="drop">Drop an audio or video file here, or click to choose</div>
+  <input type="file" id="file" accept="audio/*,video/*" hidden>
+  <div class="row" style="margin-top:12px">
+    <button id="record" class="secondary">● Record</button>
+    <span id="fileName" class="hint"></span>
+  </div>
+  <audio id="player" controls hidden></audio>
+</section>
+
+<section>
+  <div class="row">
+    <div>
+      <label for="engine">Engine</label>
+      <select id="engine">
+        <option value="local">In browser (private, free)</option>
+        <option value="openai">OpenAI API (fast, needs key)</option>
+      </select>
+    </div>
+    <div id="modelBox">
+      <label for="model">Model</label>
+      <select id="model">
+        <option value="onnx-community/whisper-tiny">Tiny (~40 MB, rough)</option>
+        <option value="onnx-community/whisper-base" selected>Base (~80 MB)</option>
+        <option value="onnx-community/whisper-small">Small (~250 MB, better)</option>
+        <option value="onnx-community/whisper-large-v3-turbo">Large v3 turbo (WebGPU only, best)</option>
+      </select>
+    </div>
+    <div>
+      <label for="language">Language</label>
+      <select id="language">
+        <option value="">Detect</option>
+        <option value="en">English</option>
+        <option value="pt">Portuguese</option>
+        <option value="es">Spanish</option>
+        <option value="fr">French</option>
+      </select>
+    </div>
+  </div>
+  <div id="keyBox" style="margin-top:12px" hidden>
+    <label for="apiKey">OpenAI API key</label>
+    <input type="password" id="apiKey" placeholder="sk-..." autocomplete="off">
+    <p class="hint">Stored only in this browser's localStorage. Audio is sent to OpenAI in chunks of up to 10 minutes.</p>
+  </div>
+  <p id="deviceHint" class="hint"></p>
+  <div class="row" style="margin-top:12px">
+    <button id="go" disabled>Transcribe</button>
+    <button id="cancel" class="secondary" hidden>Cancel</button>
+  </div>
+  <progress id="progress" max="1" value="0" hidden></progress>
+  <div id="status"></div>
+</section>
+
+<section id="output" hidden>
+  <div class="row">
+    <div>
+      <label for="format">Format</label>
+      <select id="format">
+        <option value="md">Markdown with timestamps</option>
+        <option value="txt">Plain text</option>
+        <option value="srt">SRT subtitles</option>
+        <option value="vtt">WebVTT subtitles</option>
+      </select>
+    </div>
+    <div>
+      <label for="group">Paragraphs</label>
+      <select id="group">
+        <option value="0">One per segment</option>
+        <option value="30" selected>About 30 seconds</option>
+        <option value="60">About 60 seconds</option>
+      </select>
+    </div>
+  </div>
+  <textarea id="text" readonly style="margin-top:12px"></textarea>
+  <div class="row" style="margin-top:12px">
+    <button id="copy">Copy</button>
+    <button id="download" class="secondary">Download</button>
+  </div>
+</section>
+</main>
+
+<script>
+const SR = 16000;
+const $ = id => document.getElementById(id);
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('transcribe.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('transcribe.' + k, JSON.stringify(v)); } catch {} },
+};
+const LANGUAGE_NAMES = { en: 'english', pt: 'portuguese', es: 'spanish', fr: 'french' };
+let hasWebGPU = false;
+
+let file = null, segments = [], resultName = 'transcript', worker = null, aborter = null, busy = false, cancelLocal = null;
+
+// Settings persistence
+for (const id of ['engine', 'model', 'language', 'format', 'group']) {
+  const saved = store.get(id);
+  if (saved !== undefined && saved !== null) $(id).value = saved;
+  $(id).addEventListener('change', () => { store.set(id, $(id).value); syncUi(); render(); });
+}
+$('apiKey').value = store.get('apiKey', '');
+$('apiKey').addEventListener('input', () => { store.set('apiKey', $('apiKey').value.trim()); syncUi(); });
+
+function syncUi() {
+  const openai = $('engine').value === 'openai';
+  $('keyBox').hidden = !openai;
+  $('modelBox').hidden = openai;
+  $('group').disabled = ['srt', 'vtt'].includes($('format').value);
+  $('deviceHint').textContent = openai ? '' : hasWebGPU
+    ? 'WebGPU available: models run on your GPU.'
+    : 'No WebGPU here: models run on the CPU, which is slow for long files. Tiny or Base recommended.';
+  $('go').disabled = !file || (openai && !$('apiKey').value.trim()) || busy;
+}
+
+// Input: file picker, drag and drop, recording
+function setFile(f) {
+  file = f;
+  $('fileName').textContent = `${f.name} (${(f.size / 1e6).toFixed(1)} MB)`;
+  $('player').src = URL.createObjectURL(f);
+  $('player').hidden = false;
+  syncUi();
+}
+$('drop').onclick = () => $('file').click();
+$('file').onchange = () => $('file').files[0] && setFile($('file').files[0]);
+$('drop').ondragover = e => { e.preventDefault(); $('drop').classList.add('over'); };
+$('drop').ondragleave = () => $('drop').classList.remove('over');
+$('drop').ondrop = e => {
+  e.preventDefault(); $('drop').classList.remove('over');
+  if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
+};
+
+let recorder = null;
+$('record').onclick = async () => {
+  if (recorder) { recorder.stop(); return; }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const chunks = [];
+    recorder = new MediaRecorder(stream);
+    recorder.ondataavailable = e => chunks.push(e.data);
+    recorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      const type = recorder.mimeType || 'audio/webm';
+      const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+      setFile(new File(chunks, `recording-${stamp}.${ext}`, { type }));
+      recorder = null;
+      $('record').textContent = '● Record';
+    };
+    recorder.start();
+    $('record').textContent = '■ Stop recording';
+  } catch (e) {
+    setStatus('Microphone unavailable: ' + e.message, true);
+  }
+};
+
+function setStatus(msg, isError = false) {
+  $('status').textContent = msg;
+  $('status').classList.toggle('error', isError);
+}
+
+// Audio: decode anything the browser can play into 16 kHz mono samples
+async function decodeAudio(f) {
+  const ctx = new OfflineAudioContext(1, SR, SR);
+  const buffer = await ctx.decodeAudioData(await f.arrayBuffer());
+  const out = new Float32Array(buffer.length);
+  for (let c = 0; c < buffer.numberOfChannels; c++) {
+    const data = buffer.getChannelData(c);
+    for (let i = 0; i < data.length; i++) out[i] += data[i] / buffer.numberOfChannels;
+  }
+  return out;
+}
+
+// Split long audio into slices, cutting at the quietest 100 ms near each boundary
+function slicePoints(audio, seconds) {
+  const points = [0], target = seconds * SR, win = SR / 10, search = 3 * SR;
+  while (audio.length - points.at(-1) > target + search) {
+    const ideal = points.at(-1) + target;
+    let best = ideal, bestEnergy = Infinity;
+    for (let s = ideal - search; s < ideal + search; s += win) {
+      let e = 0;
+      for (let i = s; i < s + win; i++) e += audio[i] * audio[i];
+      if (e < bestEnergy) { bestEnergy = e; best = s; }
+    }
+    points.push(best);
+  }
+  points.push(audio.length);
+  return points;
+}
+
+// Engine: Whisper in a module worker via transformers.js
+const WORKER_SRC = `
+import { pipeline } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+let asr = null, loadedKey = null;
+self.onmessage = async ({ data }) => {
+  const { audio, points, model, device, language } = data;
+  try {
+    if (loadedKey !== model + device) {
+      asr = await pipeline('automatic-speech-recognition', model, {
+        device,
+        dtype: device === 'webgpu' ? { encoder_model: 'fp32', decoder_model_merged: 'q4' } : 'q8',
+        progress_callback: p => p.status === 'progress' && self.postMessage({ type: 'download', file: p.file, progress: p.progress }),
+      });
+      loadedKey = model + device;
+    }
+    for (let i = 0; i < points.length - 1; i++) {
+      const slice = audio.subarray(points[i], points[i + 1]);
+      const offset = points[i] / 16000, length = slice.length / 16000;
+      const options = { chunk_length_s: 30, stride_length_s: 5, return_timestamps: true, task: 'transcribe' };
+      if (language) options.language = language;
+      const out = await asr(slice, options);
+      const segments = (out.chunks || [{ timestamp: [0, length], text: out.text }]).map(c => ({
+        start: offset + (c.timestamp[0] ?? 0),
+        end: offset + (c.timestamp[1] ?? length),
+        text: c.text.trim(),
+      })).filter(s => s.text);
+      self.postMessage({ type: 'segments', segments, done: points[i + 1] / points.at(-1) });
+    }
+    self.postMessage({ type: 'finished' });
+  } catch (e) {
+    self.postMessage({ type: 'error', message: e.message || String(e) });
+  }
+};`;
+
+function transcribeLocal(audio) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' }));
+    worker = new Worker(url, { type: 'module' });
+    cancelLocal = () => reject(new DOMException('Cancelled', 'AbortError'));
+    const downloads = {};
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'download') {
+        downloads[data.file] = data.progress;
+        const values = Object.values(downloads);
+        $('progress').value = values.reduce((a, b) => a + b, 0) / values.length / 100;
+        setStatus(`Downloading model (first time only)… ${data.file}`);
+      } else if (data.type === 'segments') {
+        addSegments(data.segments, data.done);
+      } else if (data.type === 'finished') {
+        resolve();
+      } else if (data.type === 'error') {
+        reject(new Error(data.message));
+      }
+    };
+    worker.onerror = e => reject(new Error(e.message || 'Worker failed to start'));
+    setStatus('Loading model…');
+    worker.postMessage({
+      audio,
+      points: slicePoints(audio, 300),
+      model: $('model').value,
+      device: hasWebGPU ? 'webgpu' : 'wasm',
+      language: LANGUAGE_NAMES[$('language').value] || null,
+    });
+  });
+}
+
+// Engine: OpenAI whisper-1, 10 minute WAV chunks to stay under the 25 MB upload limit
+function wavBlob(samples) {
+  const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
+  const str = (o, s) => [...s].forEach((ch, i) => view.setUint8(o + i, ch.charCodeAt(0)));
+  str(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); str(8, 'WAVEfmt ');
+  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, SR, true); view.setUint32(28, SR * 2, true); view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true); str(36, 'data'); view.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]));
+    view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+  }
+  return new Blob([view], { type: 'audio/wav' });
+}
+
+async function transcribeOpenAI(audio) {
+  aborter = new AbortController();
+  const points = slicePoints(audio, 600);
+  for (let i = 0; i < points.length - 1; i++) {
+    setStatus(`Sending part ${i + 1} of ${points.length - 1} to OpenAI…`);
+    const form = new FormData();
+    form.append('file', wavBlob(audio.subarray(points[i], points[i + 1])), 'audio.wav');
+    form.append('model', 'whisper-1');
+    form.append('response_format', 'verbose_json');
+    form.append('timestamp_granularities[]', 'segment');
+    if ($('language').value) form.append('language', $('language').value);
+    const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + $('apiKey').value.trim() },
+      body: form,
+      signal: aborter.signal,
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
+    const offset = points[i] / SR;
+    addSegments((data.segments || []).map(s => ({ start: offset + s.start, end: offset + s.end, text: s.text.trim() })),
+      points[i + 1] / audio.length);
+  }
+}
+
+function addSegments(newSegments, done) {
+  segments.push(...newSegments);
+  store.set('last', { name: resultName, segments });
+  $('progress').value = done;
+  setStatus(`Transcribing… ${Math.round(done * 100)}%`);
+  render();
+}
+
+$('go').onclick = async () => {
+  busy = true;
+  segments = [];
+  resultName = file.name.replace(/\.[^.]+$/, '');
+  $('progress').hidden = false; $('progress').value = 0;
+  $('cancel').hidden = false;
+  setStatus('Decoding audio…');
+  const started = performance.now();
+  try {
+    syncUi();
+    const audio = await decodeAudio(file);
+    if ($('engine').value === 'openai') await transcribeOpenAI(audio);
+    else await transcribeLocal(audio);
+    const secs = Math.round((performance.now() - started) / 1000);
+    setStatus(`Done: ${fmt(audio.length / SR, audio.length / SR)} of audio in ${secs}s.`);
+  } catch (e) {
+    if (e.name !== 'AbortError') setStatus('Failed: ' + e.message, true);
+  } finally {
+    if (worker) worker.terminate();
+    worker = null; aborter = null; cancelLocal = null; busy = false;
+    $('cancel').hidden = true;
+    syncUi();
+  }
+};
+
+$('cancel').onclick = () => {
+  if (cancelLocal) cancelLocal();
+  if (aborter) aborter.abort();
+  setStatus('Cancelled. Partial transcript kept below.');
+};
+
+// Output formats
+function fmt(t, total) {
+  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = Math.floor(t % 60);
+  const mmss = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return total >= 3600 ? `${h}:${mmss}` : mmss;
+}
+function stamp(t, sep) {
+  const ms = Math.round(t * 1000);
+  const pad = (n, w = 2) => String(n).padStart(w, '0');
+  return `${pad(Math.floor(ms / 3600000))}:${pad(Math.floor(ms / 60000) % 60)}:${pad(Math.floor(ms / 1000) % 60)}${sep}${pad(ms % 1000, 3)}`;
+}
+function grouped(seconds) {
+  if (!seconds) return segments;
+  const out = [];
+  for (const s of segments) {
+    const last = out.at(-1);
+    if (last && s.end - last.start <= seconds) { last.end = s.end; last.text += ' ' + s.text; }
+    else out.push({ ...s });
+  }
+  return out;
+}
+function render() {
+  $('output').hidden = !segments.length;
+  const total = segments.at(-1)?.end || 0;
+  const format = $('format').value;
+  let text;
+  if (format === 'md') text = grouped(+$('group').value).map(s => `**${fmt(s.start, total)}–${fmt(s.end, total)}** ${s.text}`).join('\n\n');
+  else if (format === 'txt') text = grouped(+$('group').value).map(s => s.text).join('\n\n');
+  else if (format === 'srt') text = segments.map((s, i) => `${i + 1}\n${stamp(s.start, ',')} --> ${stamp(s.end, ',')}\n${s.text}`).join('\n\n');
+  else text = 'WEBVTT\n\n' + segments.map(s => `${stamp(s.start, '.')} --> ${stamp(s.end, '.')}\n${s.text}`).join('\n\n');
+  $('text').value = text + '\n';
+}
+
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('text').value); }
+  catch { $('text').select(); document.execCommand('copy'); }
+  $('copy').textContent = 'Copied';
+  setTimeout(() => $('copy').textContent = 'Copy', 1500);
+};
+$('download').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([$('text').value], { type: 'text/plain' }));
+  a.download = `${resultName}.${$('format').value}`;
+  a.click();
+};
+
+// navigator.gpu can exist without a usable adapter, so ask for one
+(async () => {
+  try { hasWebGPU = !!(await navigator.gpu?.requestAdapter()); } catch {}
+  syncUi();
+})();
+
+// Restore the last transcript so a refresh never loses work
+const last = store.get('last');
+if (last?.segments?.length) {
+  segments = last.segments; resultName = last.name;
+  setStatus(`Showing your last transcript (${last.name}).`);
+  render();
+}
+syncUi();
+</script>
+</body>
+</html>
