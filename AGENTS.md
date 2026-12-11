@@ -18,7 +18,7 @@ It does not belong here if it needs a server-side secret, a logged-in session on
 ## Rules for building a tool
 
 1. **One file.** `name.html` at the repository root with inline CSS and JavaScript. No React, no JSX, no build step, no package.json.
-2. **Dependencies from a CDN, pinned.** Only when a library saves real work. Use exact versions from cdn.jsdelivr.net or cdnjs.cloudflare.com (e.g. `@huggingface/transformers@3.8.1`), never a floating tag.
+2. **Dependencies from a CDN, pinned.** Only when a library saves real work. Use exact versions from cdn.jsdelivr.net or cdnjs.cloudflare.com (e.g. `@huggingface/transformers@3.8.1`), never a floating tag. A provider's official embed script (e.g. the YouTube IFrame API from youtube.com) is fine when the tool exists to use that provider.
 3. **Small.** A few hundred lines. If a tool keeps growing, split it into two tools.
 4. **Data in, data out.** Accept paste, file open (`<input type="file">`) or drag and drop. Give results back with a Copy button and/or a download. Files are read locally and never uploaded unless the tool says so.
 5. **State.**

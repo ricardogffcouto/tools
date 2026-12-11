@@ -1,0 +1,376 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YouTube clip</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #f7f7f4; --panel: #fff; --text: #1d2125; --muted: #5f6b73;
+  --line: #d9ddd8; --accent: #175b66; --accent-text: #fff; --error: #b42318; --track: #e4e7e3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181a; --panel: #1e2326; --text: #e6e9ea; --muted: #9aa5ab;
+    --line: #343b3f; --accent: #5fb3bf; --accent-text: #0f1a1c; --error: #f97066; --track: #2b3236;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 900px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { margin: 0 0 4px; font-size: 1.6rem; }
+p.lead { margin: 0 0 20px; color: var(--muted); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+label { display: block; font-size: .9rem; color: var(--muted); margin-bottom: 4px; }
+input[type=text], textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+textarea { font: 13px/1.5 ui-monospace, monospace; min-height: 70px; }
+button, a.button { font: inherit; border: 0; border-radius: 6px; padding: 8px 12px; cursor: pointer; background: var(--accent); color: var(--accent-text); text-decoration: none; display: inline-block; }
+button.secondary, a.button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+.row > div { flex: 1 1 200px; }
+.hint { font-size: .85rem; color: var(--muted); margin: 6px 0 0; }
+.player { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 6px; overflow: hidden; }
+.player iframe, .player > div { position: absolute; inset: 0; width: 100%; height: 100%; }
+.transport { display: flex; align-items: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
+.time { font: 14px ui-monospace, monospace; color: var(--muted); }
+.timeline { position: relative; height: 34px; margin: 10px 7px 0; touch-action: none; cursor: pointer; }
+.timeline::before { content: ''; position: absolute; left: 0; right: 0; top: 12px; height: 10px; background: var(--track); border-radius: 5px; }
+.timeline .sel { position: absolute; top: 12px; height: 10px; background: var(--accent); opacity: .45; }
+.timeline .head { position: absolute; top: 4px; width: 2px; height: 26px; background: var(--text); margin-left: -1px; pointer-events: none; }
+.timeline .h { position: absolute; top: 2px; width: 14px; height: 30px; margin-left: -7px; background: var(--accent); border-radius: 4px; cursor: ew-resize; }
+.timeline-label { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); margin: 2px 7px 0; }
+.time-field { display: flex; gap: 6px; flex-wrap: wrap; }
+.time-field input { flex: 1 1 90px; font-family: ui-monospace, monospace; }
+.time-field button { padding: 8px 10px; }
+#error { color: var(--error); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+
+<div id="viewMode" hidden>
+  <h1 id="viewTitle">Clip</h1>
+  <p class="lead" id="viewRange"></p>
+  <section>
+    <div class="player" id="viewPlayer"></div>
+    <div class="transport">
+      <button id="replay">↺ Play clip from the start</button>
+      <a class="button secondary" id="openYouTube" target="_blank" rel="noopener">Open on YouTube</a>
+      <a class="button secondary" id="editLink">Edit this clip</a>
+    </div>
+  </section>
+  <p class="hint">Made with <a href="./youtube-clip.html">YouTube clip</a>.</p>
+</div>
+
+<div id="editMode" hidden>
+  <h1>YouTube clip</h1>
+  <p class="lead">Paste a YouTube link, choose where the clip starts and ends, and share a link that plays only that part.</p>
+  <section>
+    <label for="url">YouTube link</label>
+    <div class="row">
+      <div style="flex:1 1 400px"><input type="text" id="url" placeholder="https://youtu.be/…"></div>
+      <button id="loadBtn">Load</button>
+    </div>
+    <p id="error" class="hint"></p>
+  </section>
+
+  <div id="editor" hidden>
+  <section>
+    <div class="player" id="editPlayer"></div>
+    <div class="transport">
+      <button id="playSel">▶ Play clip</button>
+      <span class="time" id="time"></span>
+    </div>
+    <div class="timeline" id="tlFull"></div>
+    <div class="timeline-label"><span>Whole video</span><span id="durLabel"></span></div>
+    <div class="timeline" id="tlZoom"></div>
+    <div class="timeline-label"><span id="zoomFrom"></span><span>Zoomed around the clip</span><span id="zoomTo"></span></div>
+    <div class="row" style="margin-top:12px">
+      <div>
+        <label for="inT">Start</label>
+        <div class="time-field">
+          <button class="secondary" data-nudge="in" data-by="-1">−1s</button>
+          <input type="text" id="inT">
+          <button class="secondary" data-nudge="in" data-by="1">+1s</button>
+          <button class="secondary" id="setIn" title="Shortcut: I">Set to now</button>
+        </div>
+      </div>
+      <div>
+        <label for="outT">End</label>
+        <div class="time-field">
+          <button class="secondary" data-nudge="out" data-by="-1">−1s</button>
+          <input type="text" id="outT">
+          <button class="secondary" data-nudge="out" data-by="1">+1s</button>
+          <button class="secondary" id="setOut" title="Shortcut: O">Set to now</button>
+        </div>
+      </div>
+    </div>
+    <p class="hint" id="lengthLabel"></p>
+    <p class="hint">Drag the handles on either timeline; the video jumps to show you where you are. Keys: I / O set start/end at the current time.</p>
+  </section>
+
+  <section>
+    <label for="share">Link to this clip</label>
+    <textarea id="share" readonly></textarea>
+    <div class="row" style="margin-top:8px">
+      <button data-copy="share">Copy link</button>
+      <a class="button secondary" id="preview" target="_blank" rel="noopener">Open it</a>
+    </div>
+    <label for="ytLink" style="margin-top:16px">Plain YouTube link (starts at the clip, keeps playing after it)</label>
+    <textarea id="ytLink" readonly style="min-height:44px"></textarea>
+    <div class="row" style="margin-top:8px"><button data-copy="ytLink" class="secondary">Copy</button></div>
+    <label for="embed" style="margin-top:16px">Embed code (plays from start to end)</label>
+    <textarea id="embed" readonly></textarea>
+    <div class="row" style="margin-top:8px"><button data-copy="embed" class="secondary">Copy</button></div>
+  </section>
+  </div>
+</div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const S = { id: null, duration: 0, in: 0, out: 0, title: '', playingSel: false };
+let player = null, apiReady = null;
+
+// Parsing links and times
+function parseVideoId(text) {
+  text = text.trim();
+  if (/^[\w-]{11}$/.test(text)) return { id: text };
+  try {
+    const u = new URL(text.startsWith('http') ? text : 'https://' + text);
+    let id = null;
+    if (u.hostname.endsWith('youtu.be')) id = u.pathname.slice(1, 12);
+    else if (u.searchParams.get('v')) id = u.searchParams.get('v');
+    else id = (u.pathname.match(/\/(?:shorts|live|embed|v)\/([\w-]{11})/) || [])[1];
+    return id && /^[\w-]{11}$/.test(id) ? { id, t: parseTime(u.searchParams.get('t') || u.searchParams.get('start') || '') } : null;
+  } catch { return null; }
+}
+function parseTime(str) {
+  str = String(str || '').trim();
+  if (!str) return null;
+  if (str.includes(':')) str = str.replace(/[a-z]+$/i, '');
+  const units = str.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$/);
+  if (units && /[hms]/.test(str)) return (+units[1] || 0) * 3600 + (+units[2] || 0) * 60 + (+units[3] || 0);
+  const parts = str.split(':').map(Number);
+  if (parts.some(isNaN)) return null;
+  return parts.reduce((acc, p) => acc * 60 + p, 0);
+}
+function clock(t) {
+  t = Math.max(0, Math.round(t));
+  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60;
+  const ss = String(s).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
+
+// YouTube IFrame API
+function loadApi() {
+  if (!apiReady) apiReady = new Promise(resolve => {
+    window.onYouTubeIframeAPIReady = resolve;
+    const s = document.createElement('script');
+    s.src = 'https://www.youtube.com/iframe_api';
+    document.head.appendChild(s);
+  });
+  return apiReady;
+}
+const ERRORS = {
+  2: 'That video ID looks invalid.', 5: "The video can't be played in this browser.",
+  100: 'Video not found (removed or private).', 101: "The owner doesn't allow this video to be embedded. Use the plain YouTube link instead.",
+  150: "The owner doesn't allow this video to be embedded. Use the plain YouTube link instead.",
+};
+async function makePlayer(elementId, playerVars, onReady) {
+  await loadApi();
+  if (player) player.destroy();
+  const box = $(elementId);
+  box.innerHTML = '<div></div>';
+  player = new YT.Player(box.firstChild, {
+    videoId: S.id,
+    playerVars: { playsinline: 1, rel: 0, ...playerVars },
+    events: {
+      onReady: () => { S.title = player.getVideoData?.().title || ''; onReady(); },
+      onError: e => showError(ERRORS[e.data] || `YouTube error ${e.data}.`),
+    },
+  });
+}
+function showError(msg) {
+  if ($('error')) $('error').textContent = msg;
+  if (!$('viewMode').hidden) $('viewRange').textContent = msg;
+}
+
+// View mode: a shared link plays only the clip
+const params = new URLSearchParams(location.search);
+const shared = { id: params.get('v'), from: parseTime(params.get('from')), to: parseTime(params.get('to')) };
+if (shared.id && shared.from !== null && shared.to !== null && !params.has('edit')) startView();
+else startEdit();
+
+function startView() {
+  $('viewMode').hidden = false;
+  Object.assign(S, { id: shared.id, in: shared.from, out: shared.to });
+  $('viewRange').textContent = `${clock(S.in)} → ${clock(S.out)} (${clock(S.out - S.in)})`;
+  $('openYouTube').href = `https://youtu.be/${S.id}?t=${Math.floor(S.in)}`;
+  $('editLink').href = `?v=${S.id}&from=${clock(S.in)}&to=${clock(S.out)}&edit`;
+  makePlayer('viewPlayer', { start: Math.floor(S.in), end: Math.ceil(S.out) }, () => {
+    if (S.title) { $('viewTitle').textContent = S.title; document.title = `${S.title} · ${clock(S.in)}–${clock(S.out)}`; }
+  });
+  $('replay').onclick = () => player.loadVideoById({ videoId: S.id, startSeconds: S.in, endSeconds: S.out });
+}
+
+// Edit mode
+function startEdit() {
+  $('editMode').hidden = false;
+  if (shared.id) {
+    $('url').value = `https://youtu.be/${shared.id}`;
+    load(shared.id, shared.from, shared.to);
+  }
+}
+function loadFromInput() {
+  const parsed = parseVideoId($('url').value);
+  if (!parsed) { showError("That doesn't look like a YouTube link."); return; }
+  load(parsed.id, parsed.t);
+}
+$('loadBtn').onclick = loadFromInput;
+$('url').addEventListener('keydown', e => e.key === 'Enter' && loadFromInput());
+$('url').addEventListener('paste', () => setTimeout(loadFromInput, 0));
+
+function load(id, from, to) {
+  $('error').textContent = '';
+  S.id = id;
+  $('editor').hidden = false;
+  makePlayer('editPlayer', from ? { start: Math.floor(from) } : {}, () => waitForDuration(from, to));
+}
+function waitForDuration(from, to) {
+  const d = player.getDuration();
+  if (!d) { setTimeout(() => waitForDuration(from, to), 200); return; }
+  S.duration = d;
+  S.in = Math.min(from ?? 0, d - 1);
+  S.out = Math.min(to ?? S.in + 60, d);
+  if (S.out <= S.in) S.out = Math.min(S.in + 60, d);
+  player.seekTo(S.in, true);
+  player.pauseVideo();
+  update();
+}
+
+// Timelines: whole video, and zoomed around the clip
+function zoomRange() {
+  const pad = Math.max(10, (S.out - S.in) * 0.25);
+  return [Math.max(0, S.in - pad), Math.min(S.duration, S.out + pad)];
+}
+function now() { return player?.getCurrentTime?.() || 0; }
+let lastSeek = 0;
+function seek(t, final) {
+  if (!player || !S.duration) return;
+  if (!final && performance.now() - lastSeek < 200) return;
+  lastSeek = performance.now();
+  player.seekTo(Math.min(Math.max(0, t), S.duration), true);
+}
+function Timeline(el, rangeFn) {
+  el.innerHTML = '<div class="sel"></div><div class="head"></div><div class="h"></div><div class="h"></div>';
+  const [sel, head, hin, hout] = el.children;
+  let drag = null, frozen = null;
+  const range = () => frozen || rangeFn();
+  const pct = t => { const [a, b] = range(); return Math.min(100, Math.max(0, (t - a) / (b - a || 1) * 100)); };
+  const timeAt = x => { const r = el.getBoundingClientRect(), [a, b] = range(); return a + Math.min(1, Math.max(0, (x - r.left) / r.width)) * (b - a); };
+  function move(e, final) {
+    const t = timeAt(e.clientX);
+    if (drag === 'in') { setIn(t); seek(S.in, final); }
+    else if (drag === 'out') { setOut(t); seek(S.out, final); }
+    else seek(t, final);
+    update();
+  }
+  el.addEventListener('pointerdown', e => {
+    if (!S.duration) return;
+    drag = e.target === hin ? 'in' : e.target === hout ? 'out' : 'seek';
+    frozen = rangeFn();
+    el.setPointerCapture(e.pointerId);
+    S.playingSel = false;
+    move(e, false);
+  });
+  el.addEventListener('pointermove', e => drag && move(e, false));
+  el.addEventListener('pointerup', e => { if (drag) { move(e, true); drag = null; frozen = null; update(); } });
+  return {
+    render() {
+      sel.style.left = pct(S.in) + '%'; sel.style.width = pct(S.out) - pct(S.in) + '%';
+      hin.style.left = pct(S.in) + '%'; hout.style.left = pct(S.out) + '%';
+      head.style.left = pct(now()) + '%';
+    },
+    range,
+  };
+}
+const tlFull = Timeline($('tlFull'), () => [0, S.duration]);
+const tlZoom = Timeline($('tlZoom'), zoomRange);
+
+// Whole seconds keep links short and match YouTube's start/end parameters
+// Moving one end past the other carries the clip along, keeping its length
+function setIn(t) {
+  t = Math.round(t);
+  if (t >= S.out) S.out = Math.min(Math.floor(S.duration), t + (S.out - S.in));
+  S.in = Math.min(Math.max(0, t), S.out - 1);
+}
+function setOut(t) {
+  t = Math.round(t);
+  if (t <= S.in) S.in = Math.max(0, t - (S.out - S.in));
+  S.out = Math.max(Math.min(Math.floor(S.duration), t), S.in + 1);
+}
+
+$('setIn').onclick = () => { setIn(now()); update(); };
+$('setOut').onclick = () => { setOut(now()); update(); };
+document.querySelectorAll('[data-nudge]').forEach(b => b.onclick = () => {
+  const which = b.dataset.nudge, by = +b.dataset.by;
+  if (which === 'in') { setIn(S.in + by); seek(S.in, true); } else { setOut(S.out + by); seek(S.out, true); }
+  update();
+});
+$('inT').onchange = () => { const t = parseTime($('inT').value); if (t !== null) { setIn(t); seek(S.in, true); } update(); };
+$('outT').onchange = () => { const t = parseTime($('outT').value); if (t !== null) { setOut(t); seek(S.out, true); } update(); };
+document.addEventListener('keydown', e => {
+  if ($('editor').hidden || e.target.matches('input, textarea')) return;
+  if (e.key === 'i' || e.key === 'I') $('setIn').click();
+  if (e.key === 'o' || e.key === 'O') $('setOut').click();
+});
+
+$('playSel').onclick = () => {
+  if (S.playingSel) { S.playingSel = false; player.pauseVideo(); return; }
+  S.playingSel = true;
+  player.seekTo(S.in, true);
+  player.playVideo();
+};
+function tick() {
+  if (player && S.duration && !$('editMode').hidden) {
+    const t = now();
+    if (S.playingSel && t >= S.out) { S.playingSel = false; player.pauseVideo(); }
+    $('playSel').textContent = S.playingSel ? '❚❚ Stop' : '▶ Play clip';
+    $('time').textContent = `${clock(t)} / ${clock(S.duration)}`;
+    tlFull.render(); tlZoom.render();
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+function shareUrl() {
+  return `${location.origin}${location.pathname}?v=${S.id}&from=${clock(S.in)}&to=${clock(S.out)}`;
+}
+function update() {
+  if (!S.duration) return;
+  if (document.activeElement !== $('inT')) $('inT').value = clock(S.in);
+  if (document.activeElement !== $('outT')) $('outT').value = clock(S.out);
+  $('lengthLabel').textContent = `Clip length ${clock(S.out - S.in)}` + (S.title ? ` · ${S.title}` : '');
+  $('durLabel').textContent = clock(S.duration);
+  const [a, b] = tlZoom.range();
+  $('zoomFrom').textContent = clock(a); $('zoomTo').textContent = clock(b);
+  const url = shareUrl();
+  $('share').value = url;
+  $('preview').href = url;
+  $('ytLink').value = `https://youtu.be/${S.id}?t=${S.in}`;
+  $('embed').value = `<iframe width="560" height="315" src="https://www.youtube.com/embed/${S.id}?start=${S.in}&end=${S.out}" title="${(S.title || 'YouTube video').replace(/"/g, '&quot;')}" frameborder="0" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+  history.replaceState(null, '', url + '&edit');
+}
+
+document.querySelectorAll('[data-copy]').forEach(btn => btn.onclick = async () => {
+  const text = $(btn.dataset.copy).value;
+  try { await navigator.clipboard.writeText(text); } catch { $(btn.dataset.copy).select(); document.execCommand('copy'); }
+  const label = btn.textContent; btn.textContent = 'Copied';
+  setTimeout(() => btn.textContent = label, 1500);
+});
+</script>
+</body>
+</html>

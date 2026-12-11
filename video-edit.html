@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Video edit</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --bg: #f7f7f4; --panel: #fff; --text: #1d2125; --muted: #5f6b73;
+  --line: #d9ddd8; --accent: #175b66; --accent-text: #fff; --error: #b42318; --track: #e4e7e3;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #15181a; --panel: #1e2326; --text: #e6e9ea; --muted: #9aa5ab;
+    --line: #343b3f; --accent: #5fb3bf; --accent-text: #0f1a1c; --error: #f97066; --track: #2b3236;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 900px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { margin: 0 0 4px; font-size: 1.6rem; }
+p.lead { margin: 0 0 20px; color: var(--muted); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+label { display: block; font-size: .9rem; color: var(--muted); margin-bottom: 4px; }
+select, input[type=text], textarea { width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+textarea { font: 13px/1.5 ui-monospace, monospace; min-height: 150px; }
+button { font: inherit; border: 0; border-radius: 6px; padding: 8px 12px; cursor: pointer; background: var(--accent); color: var(--accent-text); }
+button.secondary { background: transparent; color: var(--text); border: 1px solid var(--line); }
+.row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+.row > div { flex: 1 1 160px; }
+.hint { font-size: .85rem; color: var(--muted); margin: 6px 0 0; }
+#drop { border: 2px dashed var(--line); border-radius: 8px; padding: 20px; text-align: center; color: var(--muted); cursor: pointer; }
+#drop.over { border-color: var(--accent); color: var(--text); }
+#stage { position: relative; margin: 0 auto; overflow: hidden; background: #000; border-radius: 6px; touch-action: none; }
+#stage video { display: block; width: 100%; height: 100%; }
+#stage video.mirror { transform: scaleX(-1); }
+#crop { position: absolute; border: 2px solid #fff; cursor: grab; }
+.shade { position: absolute; background: rgba(0,0,0,.6); pointer-events: none; }
+.transport { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.transport .time { font: 14px ui-monospace, monospace; color: var(--muted); }
+.timeline { position: relative; height: 34px; margin: 10px 7px 0; touch-action: none; cursor: pointer; }
+.timeline::before { content: ''; position: absolute; left: 0; right: 0; top: 12px; height: 10px; background: var(--track); border-radius: 5px; }
+.timeline .sel { position: absolute; top: 12px; height: 10px; background: var(--accent); opacity: .45; }
+.timeline .head { position: absolute; top: 4px; width: 2px; height: 26px; background: var(--text); margin-left: -1px; pointer-events: none; }
+.timeline .h { position: absolute; top: 2px; width: 14px; height: 30px; margin-left: -7px; background: var(--accent); border-radius: 4px; cursor: ew-resize; }
+.timeline-label { display: flex; justify-content: space-between; font-size: .8rem; color: var(--muted); margin: 2px 7px 0; }
+.time-field { display: flex; gap: 6px; }
+.time-field input { flex: 1; font-family: ui-monospace, monospace; }
+#error { color: var(--error); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<h1>Video edit</h1>
+<p class="lead">Open a video, pick the part and framing you want, and copy the ffmpeg command. The video never leaves your computer.</p>
+
+<section>
+  <div id="drop">Drop a video here, or click to choose</div>
+  <input type="file" id="file" accept="video/*" hidden>
+  <p id="error" class="hint"></p>
+</section>
+
+<div id="editor" hidden>
+<section>
+  <div id="stage"><video id="video" playsinline preload="auto"></video><div class="shade" id="shadeA" hidden></div><div class="shade" id="shadeB" hidden></div><div id="crop" hidden></div></div>
+  <div class="transport">
+    <button id="play">▶ Play</button>
+    <button id="playSel" class="secondary">Play selection</button>
+    <span class="time" id="time">0:00</span>
+  </div>
+  <div class="timeline" id="tlFull"></div>
+  <div class="timeline-label"><span>Whole video</span><span id="durLabel"></span></div>
+  <div class="timeline" id="tlZoom"></div>
+  <div class="timeline-label"><span id="zoomFrom"></span><span>Zoomed around the selection</span><span id="zoomTo"></span></div>
+  <div class="row" style="margin-top:12px">
+    <div>
+      <label for="inT">Start</label>
+      <div class="time-field"><input type="text" id="inT"><button class="secondary" id="setIn" title="Shortcut: I">Set to now</button></div>
+    </div>
+    <div>
+      <label for="outT">End</label>
+      <div class="time-field"><input type="text" id="outT"><button class="secondary" id="setOut" title="Shortcut: O">Set to now</button></div>
+    </div>
+  </div>
+  <p class="hint" id="lengthLabel"></p>
+  <p class="hint">Keys: Space play/pause · I / O set start/end · ← → 1 second · , . one frame</p>
+</section>
+
+<section>
+  <div class="row">
+    <div>
+      <label for="mode">Format</label>
+      <select id="mode">
+        <option value="none">Keep original framing</option>
+        <option value="reel">Reel 9:16 (crop)</option>
+        <option value="square-blur">Reel with square video and blurred fill</option>
+      </select>
+    </div>
+    <div>
+      <label for="speed">Speed</label>
+      <select id="speed">
+        <option>0.5</option><option>0.75</option><option selected>1</option><option>1.1</option>
+        <option>1.2</option><option>1.25</option><option>1.5</option><option>2</option>
+      </select>
+    </div>
+    <div>
+      <label for="crf">Quality</label>
+      <select id="crf">
+        <option value="18">Best (CRF 18)</option>
+        <option value="20">Good (CRF 20)</option>
+        <option value="23">Smaller file (CRF 23)</option>
+      </select>
+    </div>
+    <div>
+      <label><input type="checkbox" id="mirror"> Mirror left to right</label>
+    </div>
+  </div>
+  <div id="posBox" style="margin-top:12px" hidden>
+    <label for="pos">Crop position: drag the box on the video, or use the slider</label>
+    <div class="row" style="align-items:center">
+      <div style="flex:1 1 300px"><input type="range" id="pos" min="0" max="1000" value="500" style="width:100%"></div>
+      <button class="secondary" id="centre">Centre</button>
+    </div>
+  </div>
+</section>
+
+<section>
+  <label for="outName">Output file</label>
+  <input type="text" id="outName">
+  <label for="ffmpeg" style="margin-top:12px">ffmpeg command (run in the video's folder)</label>
+  <textarea id="ffmpeg" readonly></textarea>
+  <div class="row" style="margin-top:8px"><button data-copy="ffmpeg">Copy ffmpeg command</button></div>
+  <label for="docker" style="margin-top:16px">video-edit Docker command</label>
+  <textarea id="docker" readonly style="min-height:90px"></textarea>
+  <div class="row" style="margin-top:8px"><button data-copy="docker" class="secondary">Copy Docker command</button></div>
+  <p class="hint" id="dockerNote"></p>
+</section>
+</div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video');
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem('video-edit.' + k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem('video-edit.' + k, JSON.stringify(v)); } catch {} },
+};
+const S = { duration: 0, in: 0, out: 0, pos: 0.5, name: 'video.mp4', outNameEdited: false, playingSel: false };
+const FRAME = 1 / 30;
+
+// Time helpers
+function clock(t, decimals = 1) {
+  const sign = t < 0 ? '-' : ''; t = Math.abs(t);
+  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = (t % 60).toFixed(decimals).padStart(decimals ? 3 + decimals : 2, '0');
+  return sign + (h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`);
+}
+function ffTime(t) {
+  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${s.toFixed(3).padStart(6, '0')}`.replace(/\.?0+$/, '');
+}
+function parseTime(str) {
+  const parts = String(str).trim().split(':').map(Number);
+  if (!parts.length || parts.some(isNaN)) return null;
+  return parts.reduce((acc, p) => acc * 60 + p, 0);
+}
+const mmss = t => String(Math.floor(t / 60)).padStart(2, '0') + String(Math.floor(t % 60)).padStart(2, '0');
+
+// Loading a file
+function load(file) {
+  $('error').textContent = '';
+  S.name = file.name;
+  S.outNameEdited = false;
+  video.src = URL.createObjectURL(file);
+}
+$('drop').onclick = () => $('file').click();
+$('file').onchange = () => $('file').files[0] && load($('file').files[0]);
+document.addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over'); });
+document.addEventListener('dragleave', () => $('drop').classList.remove('over'));
+document.addEventListener('drop', e => {
+  e.preventDefault(); $('drop').classList.remove('over');
+  if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]);
+});
+video.addEventListener('error', () => {
+  $('error').textContent = "This browser can't play that file. Phone videos in HEVC (H.265) often only play in Chrome or Edge.";
+});
+video.addEventListener('loadedmetadata', () => {
+  S.duration = video.duration;
+  S.in = 0; S.out = Math.min(S.duration, 15);
+  $('editor').hidden = false;
+  $('drop').textContent = `${S.name} · ${video.videoWidth}×${video.videoHeight} · ${clock(S.duration, 0)}. Drop another to replace it.`;
+  layoutStage();
+  update();
+});
+
+// Stage sizing and crop box
+function layoutStage() {
+  const a = video.videoWidth / video.videoHeight;
+  const stage = $('stage');
+  stage.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+  stage.style.width = `min(100%, ${(window.innerHeight * 0.6 * a).toFixed(0)}px)`;
+}
+window.addEventListener('resize', () => video.videoWidth && layoutStage());
+
+function cropTarget() { return $('mode').value === 'reel' ? 9 / 16 : $('mode').value === 'square-blur' ? 1 : null; }
+function drawCrop() {
+  const target = cropTarget(), box = $('crop'), shadeA = $('shadeA'), shadeB = $('shadeB');
+  box.hidden = shadeA.hidden = shadeB.hidden = $('posBox').hidden = !target;
+  if (!target) return;
+  const a = video.videoWidth / video.videoHeight;
+  // Shades darken what gets cropped away, on either side of the box
+  if (a > target) {
+    const w = target / a * 100, left = (100 - w) * S.pos;
+    Object.assign(box.style, { width: w + '%', height: '100%', top: '0', left: left + '%' });
+    Object.assign(shadeA.style, { left: '0', top: '0', width: left + '%', height: '100%' });
+    Object.assign(shadeB.style, { left: left + w + '%', top: '0', width: 100 - left - w + '%', height: '100%' });
+  } else {
+    const h = a / target * 100, top = (100 - h) * S.pos;
+    Object.assign(box.style, { width: '100%', height: h + '%', left: '0', top: top + '%' });
+    Object.assign(shadeA.style, { left: '0', top: '0', width: '100%', height: top + '%' });
+    Object.assign(shadeB.style, { left: '0', top: top + h + '%', width: '100%', height: 100 - top - h + '%' });
+  }
+}
+let cropDrag = null;
+$('crop').addEventListener('pointerdown', e => {
+  const r = $('stage').getBoundingClientRect(), b = $('crop').getBoundingClientRect();
+  const horizontal = b.width < r.width - 1;
+  cropDrag = { horizontal, start: horizontal ? e.clientX : e.clientY, pos: S.pos, free: horizontal ? r.width - b.width : r.height - b.height };
+  $('crop').setPointerCapture(e.pointerId);
+});
+$('crop').addEventListener('pointermove', e => {
+  if (!cropDrag || cropDrag.free <= 0) return;
+  const delta = (cropDrag.horizontal ? e.clientX : e.clientY) - cropDrag.start;
+  S.pos = Math.min(1, Math.max(0, cropDrag.pos + delta / cropDrag.free));
+  update();
+});
+$('crop').addEventListener('pointerup', () => cropDrag = null);
+$('crop').addEventListener('dblclick', () => { S.pos = 0.5; update(); });
+$('pos').oninput = () => { S.pos = $('pos').value / 1000; update(); };
+$('centre').onclick = () => { S.pos = 0.5; update(); };
+
+// Timelines: whole video, and a zoomed view around the selection
+function zoomRange() {
+  const pad = Math.max(5, (S.out - S.in) * 0.25);
+  return [Math.max(0, S.in - pad), Math.min(S.duration, S.out + pad)];
+}
+function Timeline(el, rangeFn) {
+  el.innerHTML = '<div class="sel"></div><div class="head"></div><div class="h"></div><div class="h"></div>';
+  const [sel, head, hin, hout] = el.children;
+  let drag = null, frozen = null;
+  const range = () => frozen || rangeFn();
+  const pct = t => { const [a, b] = range(); return Math.min(100, Math.max(0, (t - a) / (b - a || 1) * 100)); };
+  const timeAt = x => { const r = el.getBoundingClientRect(), [a, b] = range(); return a + Math.min(1, Math.max(0, (x - r.left) / r.width)) * (b - a); };
+  function move(e) {
+    const t = timeAt(e.clientX);
+    if (drag === 'in') { setIn(t); seek(S.in); update(); }
+    else if (drag === 'out') { setOut(t); seek(S.out); update(); }
+    else seek(t);
+  }
+  el.addEventListener('pointerdown', e => {
+    drag = e.target === hin ? 'in' : e.target === hout ? 'out' : 'seek';
+    frozen = rangeFn();
+    el.setPointerCapture(e.pointerId);
+    move(e);
+  });
+  el.addEventListener('pointermove', e => drag && move(e));
+  el.addEventListener('pointerup', () => { drag = null; frozen = null; update(); });
+  return {
+    render() {
+      sel.style.left = pct(S.in) + '%'; sel.style.width = pct(S.out) - pct(S.in) + '%';
+      hin.style.left = pct(S.in) + '%'; hout.style.left = pct(S.out) + '%';
+      head.style.left = pct(video.currentTime) + '%';
+    },
+    range,
+  };
+}
+const tlFull = Timeline($('tlFull'), () => [0, S.duration]);
+const tlZoom = Timeline($('tlZoom'), zoomRange);
+
+// Moving one end past the other carries the selection along, keeping its length
+function setIn(t) {
+  if (t >= S.out) S.out = Math.min(S.duration, t + (S.out - S.in));
+  S.in = Math.min(Math.max(0, t), S.out - 0.1);
+}
+function setOut(t) {
+  if (t <= S.in) S.in = Math.max(0, t - (S.out - S.in));
+  S.out = Math.max(Math.min(S.duration, t), S.in + 0.1);
+}
+function seek(t) { video.currentTime = Math.min(Math.max(0, t), S.duration); renderTime(); }
+
+// Playback
+$('play').onclick = () => { S.playingSel = false; video.paused ? video.play() : video.pause(); };
+$('playSel').onclick = () => { S.playingSel = true; video.currentTime = S.in; video.play(); };
+video.addEventListener('play', () => $('play').textContent = '❚❚ Pause');
+video.addEventListener('pause', () => $('play').textContent = '▶ Play');
+function tick() {
+  if (S.playingSel && !video.paused && video.currentTime >= S.out) { video.pause(); video.currentTime = S.out; S.playingSel = false; }
+  renderTime();
+  requestAnimationFrame(tick);
+}
+function renderTime() {
+  $('time').textContent = `${clock(video.currentTime)} / ${clock(S.duration, 0)}`;
+  tlFull.render(); tlZoom.render();
+}
+requestAnimationFrame(tick);
+
+$('setIn').onclick = () => { setIn(video.currentTime); update(); };
+$('setOut').onclick = () => { setOut(video.currentTime); update(); };
+$('inT').onchange = () => { const t = parseTime($('inT').value); if (t !== null) { setIn(t); seek(S.in); } update(); };
+$('outT').onchange = () => { const t = parseTime($('outT').value); if (t !== null) { setOut(t); seek(S.out); } update(); };
+document.addEventListener('keydown', e => {
+  if ($('editor').hidden || e.target.matches('input, textarea, select')) return;
+  const keys = {
+    ' ': () => $('play').click(), i: () => $('setIn').click(), o: () => $('setOut').click(),
+    ArrowLeft: () => seek(video.currentTime - 1), ArrowRight: () => seek(video.currentTime + 1),
+    ',': () => { video.pause(); seek(video.currentTime - FRAME); }, '.': () => { video.pause(); seek(video.currentTime + FRAME); },
+  };
+  const fn = keys[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+  if (fn) { e.preventDefault(); fn(); }
+});
+
+// Settings
+for (const id of ['mode', 'speed', 'crf']) {
+  $(id).value = store.get(id, $(id).value);
+  $(id).onchange = () => { store.set(id, $(id).value); update(); };
+}
+$('mirror').checked = store.get('mirror', false);
+$('mirror').onchange = () => { store.set('mirror', $('mirror').checked); update(); };
+$('outName').oninput = () => { S.outNameEdited = true; update(); };
+
+// Commands, matching ~/Videos/video-edit.sh
+const q = s => `'${s.replace(/'/g, `'\\''`)}'`;
+function commands() {
+  const mode = $('mode').value, speed = +$('speed').value, mirror = $('mirror').checked;
+  const P = S.pos.toFixed(3);
+  const centred = Math.abs(S.pos - 0.5) < 0.001;
+  const v = `setpts=PTS/${speed}` + (mirror ? ',hflip' : '');
+  const reelCrop = `crop=w='trunc(if(gt(iw/ih,9/16),ih*9/16,iw)/2)*2':h='trunc(if(gt(iw/ih,9/16),ih,iw*16/9)/2)*2':x='(iw-ow)*${P}':y='(ih-oh)*${P}',scale=1080:1920`;
+  let videoArgs;
+  if (mode === 'square-blur') {
+    videoArgs = [
+      `-filter_complex "[0:v]${v},scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=32:steps=2[bg];[0:v]${v},crop=w='min(iw,ih)':h='min(iw,ih)':x='(iw-ow)*${P}':y='(ih-oh)*${P}',scale=1080:1080[fg];[bg][fg]overlay=x=0:y=(H-h)/2[v]"`,
+      `-map "[v]" -map 0:a?`,
+    ];
+  } else {
+    videoArgs = [`-map 0:v:0 -map 0:a?`, `-vf "${mode === 'reel' ? v + ',' + reelCrop : v}"`];
+  }
+  const out = $('outName').value;
+  const ffmpeg = [
+    'ffmpeg -hide_banner -y', `-ss ${ffTime(S.in)} -to ${ffTime(S.out)}`, `-i ${q(S.name)}`, ...videoArgs,
+    `-af atempo=${speed}`, `-c:v libx264 -preset medium -crf ${$('crf').value}`,
+    '-pix_fmt yuv420p -movflags +faststart', '-c:a aac -b:a 192k', q(out),
+  ].join(' \\\n  ');
+  const dockerOk = mode === 'none' || centred;
+  const docker = dockerOk ? [
+    `docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" local-video-edit`,
+    `${q(S.name)} ${q(out)}`,
+    `--start ${ffTime(S.in)} --end ${ffTime(S.out)}` + (speed !== 1 ? ` --speed ${speed}` : '') + (mirror ? ' --mirror' : '')
+      + (mode === 'reel' ? ' --reel' : mode === 'square-blur' ? ' --reel-square-blur' : '')
+      + ($('crf').value !== '18' ? ` --crf ${$('crf').value}` : ''),
+  ].join(' \\\n  ') : '';
+  return { ffmpeg, docker, dockerOk };
+}
+function suggestedName() {
+  const stem = S.name.replace(/\.[^.]+$/, '');
+  const mode = $('mode').value, speed = +$('speed').value;
+  let name = `${stem}_${mmss(S.in)}-${mmss(S.out)}`;
+  if (mode === 'reel') name += '_instagram_9x16';
+  if (mode === 'square-blur') name += '_reel_square_blur';
+  if (mode !== 'none' && Math.abs(S.pos - 0.5) >= 0.001) name += S.pos < 0.5 ? `_left${Math.round((0.5 - S.pos) * 200)}` : `_right${Math.round((S.pos - 0.5) * 200)}`;
+  if (speed !== 1) name += `_${speed}x`;
+  if ($('mirror').checked) name += '_mirror';
+  return name + '.mp4';
+}
+
+function update() {
+  if (!S.duration) return;
+  video.classList.toggle('mirror', $('mirror').checked);
+  video.playbackRate = +$('speed').value;
+  if (document.activeElement !== $('inT')) $('inT').value = clock(S.in);
+  if (document.activeElement !== $('outT')) $('outT').value = clock(S.out);
+  const len = S.out - S.in, speed = +$('speed').value;
+  $('lengthLabel').textContent = `Selection ${clock(len)}` + (speed !== 1 ? `, ${clock(len / speed)} at ${speed}×` : '');
+  $('durLabel').textContent = clock(S.duration, 0);
+  const [a, b] = tlZoom.range();
+  $('zoomFrom').textContent = clock(a); $('zoomTo').textContent = clock(b);
+  $('pos').value = Math.round(S.pos * 1000);
+  drawCrop();
+  if (!S.outNameEdited) $('outName').value = suggestedName();
+  const c = commands();
+  $('ffmpeg').value = c.ffmpeg;
+  $('docker').value = c.docker;
+  $('docker').disabled = !c.dockerOk;
+  document.querySelector('[data-copy=docker]').disabled = !c.dockerOk;
+  $('dockerNote').textContent = c.dockerOk
+    ? 'Needs the local-video-edit image (docker build -t local-video-edit . in ~/Videos).'
+    : 'video-edit.sh only crops from the centre. Use the ffmpeg command for an off-centre crop.';
+  renderTime();
+}
+
+document.querySelectorAll('[data-copy]').forEach(btn => btn.onclick = async () => {
+  const text = $(btn.dataset.copy).value;
+  try { await navigator.clipboard.writeText(text); } catch { $(btn.dataset.copy).select(); document.execCommand('copy'); }
+  const label = btn.textContent; btn.textContent = 'Copied';
+  setTimeout(() => btn.textContent = label, 1500);
+});
+</script>
+</body>
+</html>
